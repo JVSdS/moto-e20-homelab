@@ -19,7 +19,7 @@ A ideia central: transformar um celular Android sem uso (Moto E20) num nó Linux
 - [x] Inicialização centralizada e idempotente dos serviços
 - [x] Save Manager (v1): sincronização de saves de PPSSPP e My OldBoy! via SFTP chrooted
 - [x] Automação da sincronização de saves via cron, com chave dedicada e defesa em profundidade
-- [ ] Boot automático dos serviços via Termux:Boot (investigado e abandonado — ver seção abaixo; rotina permanece manual)
+- [x] Boot automático dos serviços via Termux:Boot (resolvido com sessão persistente do proot — ver [seção](#boot-automático-resolvido-sessão-persistente-do-proot))
 - [x] Limpeza técnica: locale, lock órfão do fail2ban, e correção de bug real de duplicação de SSH
 
 ## Índice
@@ -40,6 +40,7 @@ A ideia central: transformar um celular Android sem uso (Moto E20) num nó Linux
 - [Automação do Save Manager](#automação-do-save-manager-chave-dedicada-e-agendamento)
 - [Investigação: Termux:Boot e daemons](#investigação-sshd-não-permanece-ativo-após-o-boot-via-termuxboot)
 - [Limpeza técnica e bug de duplicação SSH](#limpeza-técnica-e-um-bug-real-descoberto-no-processo)
+- [Boot automático resolvido](#boot-automático-resolvido-sessão-persistente-do-proot)
 
 ## Arquitetura
 
@@ -242,6 +243,8 @@ Toda vez que o processo do Termux era encerrado (reinício do celular, app fecha
 **Decisão de design: idempotência.** A primeira versão simplesmente iniciava tudo sem checar se já estava rodando — rodar o script duas vezes seguidas duplicou o processo da aplicação (dois `uvicorn` disputando a porta 8000). Corrigido adicionando uma verificação (`pgrep`) antes de cada ação: cada componente só é iniciado se ainda não estiver ativo, tornando seguro executar o script repetidamente sem duplicar os processos já ativos.
 
 **Uso:** um único comando (`~/start-homelab.sh`, no Termux nativo) substitui a sequência manual de comandos que era necessária sempre que o processo do Termux era encerrado.
+
+> Hoje esse script também é disparado automaticamente no boot do celular (ver [Boot automático resolvido](#boot-automático-resolvido-sessão-persistente-do-proot)).
 ## Save Manager e as limitações de isolamento de UID no proot
 
 Primeiro serviço pessoal do projeto (fora do escopo estrito de DevSecOps, mas usado como pretexto para aprofundar infraestrutura): sincronização automática de saves de jogos emulados de um segundo celular (dedicado a jogar) para o E20.
@@ -333,6 +336,8 @@ A cada execução:
 
 ## Investigação: `sshd` não permanece ativo após o boot via Termux:Boot
 
+> **Atualização:** esta investigação foi concluída depois com sucesso e o boot automático funciona. Veja [Boot automático resolvido](#boot-automático-resolvido-sessão-persistente-do-proot). O texto abaixo é mantido como registro do processo.
+
 Tentativa de eliminar a última rotina manual do projeto — religar os serviços à mão após cada reinício do celular — usando o app companheiro Termux:Boot para disparar `start-homelab.sh` automaticamente.
 
 **Configuração inicial:** app instalado (F-Droid), otimização de bateria desativada tanto para o Termux quanto para o Termux:Boot, script criado em `~/.termux/boot/`.
@@ -381,3 +386,29 @@ Revisão de pequenos itens acumulados ao longo do projeto, sem relação direta 
 **Nota de rigor, sobre a investigação anterior do Termux:Boot:** avaliei se esse bug de duplicação poderia ter contaminado os testes da investigação de SIGTERM (seção acima). Como cada teste daquela investigação partiu de um reinício completo do celular, não havia acúmulo de instâncias entre os testes, como ocorreu no cenário atual (múltiplas invocações manuais na mesma sessão, sem reboot entre elas). A evidência do SIGTERM permanece válida.
 
 **Sanidade do `sshd_config`:** revisão completa após diversas edições ao longo do projeto (hardening inicial, porta 8022, bloco `Match User saves-sync`). `sshd -t` confirma sintaxe válida; leitura manual não encontrou contradição ou configuração órfã. Único ponto notado, não um problema: `PasswordAuthentication no` aparece tanto globalmente quanto dentro do bloco `Match User saves-sync` — redundante, mas inofensivo, e consistente com a prática de defesa em profundidade já adotada no projeto.
+
+## Boot automático resolvido: sessão persistente do proot
+
+Atualização da [investigação anterior](#investigação-sshd-não-permanece-ativo-após-o-boot-via-termuxboot). Depois de reiniciar o celular e desbloquear a tela, o Termux:Boot inicia uma sessão persistente do proot, e SSH, cron, fail2ban e a FastAPI ficam ativos sem intervenção manual.
+
+### Problema 1: os serviços morriam depois do boot
+
+- **Investigação:** o log da tentativa anterior mostrou `proot info: vpid 1: terminated with signal 15`. Um loop simples sobrevivia por dezenas de minutos, mas o `sshd` daemonizado desaparecia.
+- **Hipótese:** o proot encerra o ambiente quando seu processo principal termina, e o `proot-distro login` retornava logo depois de o `sshd` virar daemon. É coerente com a evidência, mas não foi isolada em um teste dedicado: é uma hipótese, não uma causa confirmada.
+- **Correção:** o `start-homelab.sh` passou a encerrar sessões antigas e a abrir `proot-distro login debian -- bash -c '/root/start-all.sh; sleep infinity'`. O `sleep infinity` mantém vivo o processo principal do proot.
+
+### Problema 2: dois scripts de boot
+
+- **Sintoma:** logs misturados e dois processos `uvicorn` depois do reboot.
+- **Causa:** havia dois scripts em `~/.termux/boot/` (um antigo e o novo `10-homelab.sh`), e o Termux:Boot executa todos, então o `start-homelab.sh` rodava duas vezes.
+- **Correção:** ficou só o `10-homelab.sh`, que também grava `~/boot.log`.
+
+### Validação
+
+Reinício real do celular, `boot.log` com uma única execução e os quatro serviços ativos, com um único `uvicorn`. Os testes foram feitos desbloqueando a tela depois do boot; o comportamento sem desbloquear não foi testado.
+
+### Versionado no repositório
+
+`scripts/start-homelab.sh` e `scripts/termux-boot/10-homelab.sh`.
+
+> **Cuidado:** o `start-homelab.sh` reinicia o proot, então não deve ser executado por uma sessão SSH (a conexão cai). Rode no Termux, no próprio celular.
