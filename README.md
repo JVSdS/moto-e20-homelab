@@ -183,6 +183,7 @@ Depois do watchdog, adicionei um endpoint (`/api/status`) e uma página web simp
 
 - Aplica-se a toda rota, exceto `/` (health-check simples, mantido público de propósito).
 - Credencial única (usuário fixo + senha aleatória gerada com `secrets.token_hex(32)`), guardada em `.env` (nunca commitado — protegido pelo `.gitignore` da raiz do repositório).
+- A aplicação falha ao iniciar se `API_KEY` estiver ausente, vazia ou contiver apenas espaços, evitando execução sem autenticação efetiva.
 - Comparação de senha feita com `secrets.compare_digest`, em vez de `==`, seguindo uma abordagem resistente a ataques de timing.
 - Como o `StaticFiles` do FastAPI não tem suporte nativo a autenticação por header, a proteção foi implementada como middleware — cobre tanto os endpoints da API quanto os arquivos estáticos do dashboard de forma unificada, sem precisar duplicar lógica.
 

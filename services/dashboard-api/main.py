@@ -13,7 +13,12 @@ import json
 from dotenv import load_dotenv
 
 load_dotenv()
-API_KEY = os.getenv("API_KEY")
+API_KEY = os.getenv("API_KEY", "").strip()
+if not API_KEY:
+    raise RuntimeError(
+        "API_KEY não configurada: valor ausente, vazio ou apenas espaços. "
+        "Defina API_KEY no .env ou no ambiente antes de iniciar a aplicação."
+    )
 
 app = FastAPI()
 
