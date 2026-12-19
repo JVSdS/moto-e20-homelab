@@ -1,0 +1,10 @@
+# Rotação do watchdog.log: um arquivo por dia, guarda 14, comprime os antigos.
+# Não precisa de copytruncate: o watchdog abre e fecha o log a cada execução.
+/home/devops/apps/healthcheck/watchdog.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
